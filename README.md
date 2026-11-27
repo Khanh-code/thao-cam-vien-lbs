@@ -1,161 +1,339 @@
-# 🌿 HỆ THỐNG DỊCH VỤ DỰA TRÊN VỊ TRÍ (LBS) - HƯỚNG DẪN DU LỊCH TỰ TÚC THẢO CẦM VIÊN SÀI GÒN
+# Hệ thống hướng dẫn tham quan Thảo Cầm Viên Sài Gòn
 
-> Bản nâng cấp: xem mục 5 và [UPGRADE_GUIDE.md](UPGRADE_GUIDE.md) (đa ngôn ngữ, admin/khách, connection pool).
+Ứng dụng Streamlit hỗ trợ xem bản đồ, nhận vị trí, tìm phân khu, gợi ý tuyến đi bộ và nghe thuyết minh bằng tiếng Việt, tiếng Anh hoặc tiếng Trung.
 
-> **Đề tài**: Hệ thống tìm kiếm định vị, phân tích không gian và dẫn đường thông minh phục vụ khách tham quan tự túc tại Thảo Cầm Viên Sài Gòn.
-> **Triển khai thực tế**: [Thảo Cầm Viên LBS Live Demo](https://hdvthaocamvien.streamlit.app/)
-> **Kho mã nguồn**: [GitHub Repository](https://github.com/khanh-code/thao-cam-vien-lbs)
+- **Ứng dụng:** https://hdvthaocamvien.streamlit.app/
+- **Mã nguồn:** https://github.com/Khanh-code/thao-cam-vien-lbs
+- **Phiên bản đối chiếu:** [`34602d306f456b1cf5c480520ebb3eb051ff0f88`](https://github.com/Khanh-code/thao-cam-vien-lbs/tree/34602d306f456b1cf5c480520ebb3eb051ff0f88), cập nhật mã ngày 18/10/2026; đối chiếu README ngày 05/11/2026.
 
----
+Số liệu dưới đây được xác định từ mã nguồn và tệp dữ liệu của phiên bản này. Bản chạy trực tuyến có thể được cập nhật riêng; giao diện không cung cấp bằng chứng về SHA đang triển khai. Tham số `?v=...` trên URL là mã khách tạm, không phải mã phiên bản phần mềm.
 
-## 📌 1. TỔNG QUAN DỰ ÁN & NGỮ CẢNH (CONTEXT)
-Hệ thống giải quyết bài toán hỗ trợ khách du lịch tham quan tự túc ngoài trời tại Thảo Cầm Viên Sài Gòn:
-* **Định vị & Không gian hóa**: Số hóa các phân khu tham quan (chuồng thú, vườn lan, khu vui chơi...) kèm ranh giới thực tế (Polygon) và tâm điểm (Point).
-* **Mạng lưới đường đi bộ thực địa**: Tích hợp 1.192 đoạn đường đi bộ từ OpenStreetMap (OSM), lọc bỏ hoàn toàn các đường ngoại vi (sông rạch, mặt đường phố lân cận) bằng ranh giới không gian khép kín `ST_Within`.
-* **Thuyết minh đa phương tiện tự động**: Kích hoạt phát âm thanh thuyết minh (Voice Guide) và hình ảnh khi du khách tiến vào bán kính không gian lân cận (Geofencing 50m).
-* **Dẫn đường đi bộ tối ưu (pgRouting)**: Tìm đường ngắn nhất uốn lượn theo lối đi bộ thực tế, tuyệt đối không đâm xuyên qua chuồng thú hay các công trình xây dựng.
+## 1. Chức năng hiện có
 
----
+### Dành cho khách tham quan
 
-## 🏛️ 2. KIẾN TRÚC HỆ THỐNG & DATA PIPELINE (4 TẦNG)
+- Dùng ngay không cần đăng nhập; ứng dụng tạo mã khách tạm và gắn vào URL `?v=...`. Quét QR là một cách mở ứng dụng, không phải điều kiện bắt buộc để tạo mã khách.
+- Xem sơ đồ minh họa Thảo Cầm Viên hoặc chuyển sang bản đồ địa lý/ảnh vệ tinh. Cọc đánh số theo phân khu; một số khu có thêm điểm hiển thị phụ.
+- Chạm bản đồ để mô phỏng di chuyển hoặc bật **Dùng GPS của tôi** để theo dõi vị trí điện thoại. Mở trang tại cổng mặc định chưa kích hoạt thuyết minh, lưu vị trí hoặc tính lượt ghé cho đến khi bắt đầu di chuyển/chọn điểm.
+- Tìm theo nhu cầu như “nhà vệ sinh”, “ăn uống”, “cho bé chơi”, tên loài hoặc phân khu. Tìm kiếm dùng từ điển và quy tắc so khớp, hỗ trợ một số câu có/không dấu, lỗi gõ và tiếng Anh/Trung; mặc định trả tối đa sáu kết quả.
+- Chọn nơi muốn đến để tính tuyến trên mạng lối đi bằng Dijkstra. Với khu nhiều điểm, ứng dụng chọn điểm chính/phụ gần khách theo khoảng cách địa lý rồi tìm tuyến đến đó.
+- Chọn tiếng Việt, Anh hoặc Trung; hiển thị nội dung và yêu cầu phát thuyết minh khi đến gần vùng nghe. Trình duyệt có thể yêu cầu người dùng tương tác trước khi cho phát âm thanh tự động.
 
-Hệ thống được thiết kế theo mô hình kiến trúc 4 tầng chuẩn Location-Based Search (LBS):
+### Dành cho quản trị viên
 
-* **Tầng 1: Client & Ingestion Layer (Thu thập & Tích hợp định vị)**
-  * Giao diện tương tác Streamlit kết hợp bản đồ Folium.
-  * Nhận tọa độ GPS người dùng theo thời gian thực (mô phỏng qua tương tác click bản đồ).
-  * Chức năng Geocoding / Text Search tìm kiếm phân khu theo từ khóa.
+- Đăng nhập để biên tập nội dung tiếng Việt, màu, ảnh và vùng nghe; thêm, sửa hoặc ẩn phân khu.
+- Khi bật **Tự dịch**, lưu nội dung tiếng Việt rồi lần lượt dịch/tạo giọng đọc cho tiếng Anh và tiếng Trung. Mỗi ngôn ngữ có trạng thái riêng; cả thao tác nhiều ngôn ngữ không phải một giao dịch nguyên khối.
+- Xem thống kê lượt ghé được ứng dụng ghi nhận, số tài khoản khách mới và số điểm lưu vết; tạo/tải mã QR mở ứng dụng.
+- Đổi mật khẩu trong giao diện. Phiên quản trị hết hạn sau một giờ tính từ lúc đăng nhập; quyền được kiểm tra lại ở tầng dịch vụ.
 
-* **Tầng 2: Storage & Spatial Indexing Layer (Lưu trữ & Lập chỉ mục không gian)**
-  * Cơ sở dữ liệu: Neon Cloud Serverless PostgreSQL 16 + PostGIS 3.4.
-  * Bảng POI Master (`exhibits`): Lưu trữ tọa độ tâm (Point) và ranh giới chuồng thú (Polygon).
-  * Bảng Topology (`walkways`): 1.192 đoạn đường đi bộ thực tế nội khu Thảo Cầm Viên.
-  * Chỉ mục không gian: GiST Index (`idx_walkways_geom`) tối ưu thuật toán tìm kiếm R-Tree.
+Migration `003_admin_and_visitors.sql` tạo tài khoản mẫu **`admin` / `123456`**. Đổi mật khẩu sau lần đăng nhập đầu; không dựa vào việc giao diện sẽ tự hiện cảnh báo. Mật khẩu được lưu bằng PBKDF2-SHA256 có salt. Các hàm dịch vụ hỗ trợ bản dịch và bảng thuật ngữ, nhưng giao diện quản trị hiện chưa có form biên tập trực tiếp bản Anh/Trung hoặc bảng thuật ngữ.
 
-* **Tầng 3: Spatio-Temporal Search Engine (Truy xuất & Dẫn đường ngữ cảnh)**
-  * `ST_DWithin` & `ST_Distance`: Xử lý Geofencing phát hiện và tính khoảng cách tới phân khu trong bán kính 50m.
-  * pgRouting (`pgr_dijkstra`): Thuật toán Dijkstra tìm đường đi bộ ngắn nhất trên mạng lưới đường thực tế.
+## 2. Dữ liệu của phiên bản hiện hành
 
-* **Tầng 4: Application & Presentation Layer (Ứng dụng & Trình bày)**
-  * Bản đồ nền tương tác Esri World Street Map.
-  * Trực quan hóa dữ liệu: Hiển thị lối đi bộ màu xám, ranh giới phân khu đa sắc và lộ trình dẫn đường màu xanh nét đứt.
-  * Proximity Notification: Tự động đổi ảnh trực quan và phát Audio thuyết minh khi du khách tiếp cận vị trí.
+| Thành phần | Quy mô trong tệp nguồn | Nguồn xác định |
+| --- | ---: | --- |
+| Phân khu | 52 | `neon_52_phan_khu.sql` |
+| Bản nội dung Việt/Anh/Trung | 156 | 52 bản cho mỗi ngôn ngữ trong SQL |
+| Điểm hiển thị phụ | 14 | Dữ liệu `exhibit_pins` |
+| Cặp pixel–tọa độ hiệu chỉnh | **135** | `so_do_tcv.json` |
+| Đỉnh của mạng lối đi hiện hành | **654** | `neon_loi_di.sql` |
+| Cạnh của mạng lối đi hiện hành | **882** | `neon_loi_di.sql` |
+| Thành phần liên thông của mạng hiện hành | 1 | Duyệt đồ thị vô hướng từ dữ liệu SQL |
 
----
+Đây là quy mô của dữ liệu đi kèm mã nguồn, không phải cam kết rằng mọi cơ sở dữ liệu đang triển khai có cùng số bản ghi sau khi quản trị viên chỉnh sửa.
 
-### 📋 Bảng tổng hợp chức năng 4 tầng:
+**Phân biệt các tệp dữ liệu:** `neon_52_phan_khu.sql` vẫn chứa mạng cũ **143 đỉnh / 144 cạnh**. Mạng mới nằm riêng trong `neon_loi_di.sql`; khi nạp cả hai, phải nạp tệp phân khu trước và tệp mạng mới sau. Các con số **26 cặp hiệu chỉnh** và **1.192 đoạn đường** trong README trước không mô tả bộ dữ liệu hiện hành.
 
-| Tầng kiến trúc | Công nghệ sử dụng | Nhiệm vụ chính |
-| :--- | :--- | :--- |
-| **1. Client & Ingestion** | Streamlit, Folium | Tiếp nhận GPS người dùng và tìm kiếm phân khu |
-| **2. Storage & Indexing** | PostgreSQL, PostGIS, GiST Index | Lưu trữ đối tượng hình học và lập chỉ mục không gian |
-| **3. Spatio-Temporal Engine** | `ST_DWithin`, `pgr_dijkstra` | Xử lý Geofencing 50m và tính đường đi ngắn nhất |
-| **4. Presentation Layer** | Streamlit UI, HTML5 Audio | Hiển thị bản đồ, ảnh minh họa và phát audio thuyết minh |
----
+Hình học dùng WGS84, SRID 4326. Các truy vấn khoảng cách/chiều dài theo mét chuyển sang kiểu `geography`. Vùng nghe được tạo quanh điểm tham quan để kích hoạt thuyết minh; không mặc nhiên là ranh giới hàng rào chuồng hoặc toàn bộ khu có thể đi lại.
 
-## 🧩 3. THIẾT KẾ MÃ NGUỒN THEO 4 TÍNH CHẤT MODULE (SOFTWARE DESIGN)
+### Sơ đồ minh họa và TPS
 
-Toàn bộ mã nguồn được tái cấu trúc thành 3 module chuyên biệt nhằm thỏa mãn nghiêm ngặt các tiêu chuẩn kỹ nghệ phần mềm:
+`artmap.py` dùng 135 cặp mốc trong `so_do_tcv.json` để xây dựng phép nội suy thin-plate spline (TPS). Chiều pixel → tọa độ được tính qua mặt phẳng mét cục bộ; chiều tọa độ → pixel dùng TPS ngược làm ước lượng ban đầu và bốn bước Newton để giải ngược phép biến đổi thuận.
 
-1. **Tính đóng gói (Encapsulation)**:
-   * `config.py`: Đóng gói toàn bộ cấu hình bí mật (`st.secrets`), chuỗi kết nối và bảng màu chuẩn.
-   * `db_services.py`: Đóng gói logic tầng truy vấn cơ sở dữ liệu, che giấu các câu lệnh SQL phức tạp (`ST_DWithin`, `pgr_dijkstra`).
-   * `app.py`: Đóng gói logic tầng hiển thị, chỉ gọi hàm dịch vụ mà không can thiệp vào cách truy vấn dữ liệu.
+Leaflet `CRS.Simple` chỉ phục vụ hiển thị sơ đồ. PostGIS và pgRouting vẫn tính trên tọa độ địa lý. Kiểm tra chuyển đổi thuận–ngược không phải phép đo sai số thực địa; chưa có căn cứ trong kết quả kiểm thử để công bố sai số định vị trung vị 12 m.
 
-2. **Khả năng tái sử dụng (Reusability)**:
-   * Module `db_services.py` là một tập hợp các Service độc lập, có thể dùng lại ngay cho ứng dụng Mobile (React Native / Flutter) hoặc API Backend (FastAPI / Flask) mà không cần chỉnh sửa.
+## 3. Vị trí, vùng nghe và định tuyến
 
-3. **Khả năng mở rộng (Extensibility / Ver 2 không ảnh hưởng Ver 1)**:
-   * Khi Thảo Cầm Viên mở rộng thêm các phân khu hoặc tuyến đường mới, dữ liệu chỉ cần cập nhật trong database PostGIS; tầng hiển thị sẽ tự động nhận diện và vẽ lại mà không phải sửa logic mã nguồn.
+### Ngưỡng vận hành 10 m và cấu hình test 50 m
 
-4. **Khả năng tích hợp (Integrability)**:
-   * Cấu trúc module tách bạch giúp hệ thống sẵn sàng cắm thêm các dịch vụ bổ trợ trong tương lai: Module đặt vé tham quan trực tuyến (Payment Gateway), Module gợi ý lộ trình theo sở thích cá nhân, Module thời tiết thời gian thực.
+- `tracking.NARRATION_RADIUS_M` mặc định **10 m**, cấu hình bằng `[visitor].narration_radius` hoặc `VISITOR_NARRATION_RADIUS`.
+- `app.py` truyền ngưỡng này tường minh vào cả truy vấn có lịch sử khách và nhánh dự phòng `query_nearby`.
+- Khoảng cách được tính tới `geom_poly`; nếu thiếu vùng thì dùng điểm `geom`. Vì vậy, **10 m không luôn là khoảng cách từ tâm cọc**: với vùng nghe có diện tích, ngưỡng được tính từ mép vùng.
+- Hàm `query_nearby()` khi gọi độc lập vẫn có mặc định 50 m. `tests/conftest.py` cũng đặt mặc định **50 m** vì hai phân khu giả lập cách nhau khoảng 65 m, cần kiểm tra tình huống cách đều và thứ tự ưu tiên. Đây không phải cấu hình vận hành mặc định.
 
----
+Trong tập ứng viên, ứng dụng lấy nhóm có khoảng cách không quá khoảng cách nhỏ nhất cộng **5 m**, ưu tiên khu chưa ghé; sau đó xét phía bên phải hướng di chuyển, khoảng cách và mã khu. Nếu chưa có hướng đi, hướng tham chiếu là phía bắc. Khi tọa độ không đổi, phiên giữ khu đang thuyết minh để hạn chế chuyển khu chỉ vì lịch sử vừa được cập nhật.
 
-## ⚡ 4. TỐI ƯU HÓA HIỆU SUẤT (PHI CHỨC NĂNG & BENCHMARK)
+### Cập nhật GPS
 
-* **Spatial GiST Indexing**: Đánh chỉ mục không gian `GIST(geom)` trên cả bảng `walkways` và `exhibits`, giảm độ phức tạp tìm kiếm láng giềng từ $O(N)$ xuống $O(\log N)$.
-* **In-Memory Caching (`@st.cache_data`)**:
-  * Các tập dữ liệu tĩnh gồm 1.192 đoạn đường và danh mục phân khu được lưu vào bộ nhớ RAM của server với thời gian sống `ttl=600` (10 phút).
-  * Giảm hơn **90%** số lượng kết nối mạng dư thừa lên Neon Cloud Database, triệt tiêu hiện tượng trễ/nháy màn hình khi người dùng tương tác liên tục.
-* **Tải phụ tải (Multi-User Simulation)**: Hệ thống duy trì thời gian phản hồi dưới `100ms` cho các truy vấn kiểm tra bán kính và chỉ mất vài mili-giây để tính toán đường đi qua Dijkstra.
+Thành phần trình duyệt dùng `navigator.geolocation.watchPosition`: gửi lần đầu, khi dịch chuyển ít nhất **3 m**, hoặc khi có callback mới sau hơn **30 giây** từ lần gửi trước. Đây không phải chu kỳ lấy vị trí cố định 30 giây.
 
----
+Cần cấp quyền vị trí và dùng HTTPS hoặc localhost. Sai số/callback phụ thuộc thiết bị, trình duyệt và môi trường. Kiểm tra vị trí “trong khu” hiện dựa trên khoảng cách **không quá 1.000 m tới trung bình tọa độ các phân khu**, chưa phải phép kiểm tra nằm trong polygon ranh giới Thảo Cầm Viên. Khi GPS không dùng được, khách vẫn có thể chọn điểm trên bản đồ.
 
-## 🆕 5. CHỨC NĂNG BỔ SUNG (BẢN NÂNG CẤP)
+### Phạm vi của tuyến gợi ý
 
-* **Đa ngôn ngữ Việt / Anh / Trung (中文)**: chọn ngôn ngữ ở đầu thanh bên trái. Giao diện khách, tên phân khu và thuyết minh đổi theo ngôn ngữ (bản dịch có sẵn trong `english_content.json`, `chinese_content.json`; bản admin sửa lưu trong database được ưu tiên). Phân khu chưa có bản dịch sẽ báo và hiển thị tiếng Việt, không phát nhầm audio tiếng Việt.
-* **Giọng đọc tự động (gTTS)**: admin chỉ cần sửa nội dung thuyết minh **tiếng Việt** và bấm **💾 Lưu & tạo giọng đọc** → hệ thống đọc đúng đoạn văn đó thành MP3 (tiếng Việt `vi`, Anh `en`, Trung `zh-CN`) và lưu vào cột `exhibit_translations.audio_data` (bytea) trên database, không cần tạo/upload file. Nếu tạo giọng đọc thất bại thì không lưu gì để audio luôn khớp nội dung. Nội dung chưa có audio (vd. bản dịch tiếng Trung có sẵn) được tự đọc khi khách đến gần và lưu trong bộ nhớ đệm của server.
-* **Quản lý phân khu** (`zones.py`, chỉ admin): thêm, sửa, xoá khu. Mỗi khu là một **vùng nghe thuyết minh hình tròn** quanh điểm tham quan (geofence), không phải hàng rào chuồng: admin chỉ chạm một điểm trên ảnh vệ tinh, vùng được tạo bằng `ST_Buffer(geography, bán_kính)`. Lý do: GPS điện thoại sai 5–20 m (nhất là dưới tán cây), nên vẽ ranh giới chi tiết không làm tăng độ chính xác. Bán kính gợi ý = min(40 m, nửa khoảng cách tới tâm khu gần nhất, khoảng cách tới mép vùng khu gần nhất) − 2 m nên các vùng không chồng nhau; trước khi lưu vẫn kiểm tra `ST_IsValid`, `ST_Intersects`, `ST_DWithin` (cách lối đi ≤ 40 m). Xoá là ẩn (`is_active = false`) để giữ lịch sử thống kê. Ảnh tải lên được thu nhỏ (≤ 1280 px, JPEG) và lưu trong bảng `exhibit_images`. File `neon_vung_tron.sql` đổi các khu cũ (ô vuông) sang vùng tròn.
-* **52 phân khu theo bản đồ chính thức** (`neon_52_phan_khu.sql`, migration 008): mỗi khu có số hiệu `map_no` (1–52) hiện trên **cọc đỏ đánh số** giống bản đồ in "Khám phá Thảo Cầm Viên". Khu có nhiều điểm (nhà vệ sinh 36, nhà ăn 31, quán giải khát 29, khu vui chơi 39, bò sát 6, vượn 20) có thêm cọc phụ trong bảng `exhibit_pins` (chỉ hiển thị, không phát thuyết minh). Tọa độ được tính bằng cách **nắn (georeference) sơ đồ minh hoạ**: 26 điểm khống chế lấy từ bản đồ thật (bờ rạch Thị Nghè, đường Nguyễn Bỉnh Khiêm, Nguyễn Hữu Cảnh) và lối đi OpenStreetMap (ngã ba, bùng binh, hồ), nội suy thin-plate spline từ pixel sơ đồ sang tọa độ thật; cọc sát mép vườn được dời vào trong ≥ 6 m. Kiểm tra chéo bỏ-một-điểm: sai lệch trung vị khoảng 12 m. Admin tinh chỉnh từng khu bằng "Đổi vị trí vùng nghe thuyết minh".
-* **Sơ đồ minh hoạ làm nền bản đồ** (`artmap.py`, `so_do_tcv.json`, `static/so_do_tcv.jpg`): khách xem mặc định sơ đồ chính thức (Leaflet `CRS.Simple`), có nút chuyển sang bản đồ thật. Vị trí GPS, tuyến đường và cọc được đổi từ tọa độ thật sang pixel sơ đồ bằng chính phép nắn (giải ngược bằng Newton), nên cọc hiện đúng chỗ số in; chạm lên sơ đồ được đổi ngược ra tọa độ thật. Mọi truy vấn PostGIS/pgRouting vẫn chạy trên tọa độ thật.
-* **Tìm theo ý định** (`search.py`): khách gõ tự nhiên ("ăn", "mắc vệ sinh", "cho bé chơi", câu dài, không dấu, sai chính tả, tiếng Anh/Trung). Câu được chuẩn hoá, so với từ điển nhu cầu → các khu đáp ứng, cộng điểm khớp tên/thuyết minh 3 thứ tiếng; gõ có dấu thì so có dấu để phân biệt "hổ"/"hồ", "đền"/"đến". Tiện ích nhiều điểm (nhà vệ sinh, nhà ăn...) xếp theo điểm gần khách nhất và chỉ đường tới đúng điểm đó. Danh sách khu ở thanh bên gom theo nhóm (động vật, chim, bò sát, vườn, di tích, vui chơi, tiện ích).
-* **Mạng lối đi liền mạch**: dữ liệu OpenStreetMap trong vườn bị đứt thành nhiều mảnh nên nhiều khu không tìm được đường. `neon_52_phan_khu.sql` thay bằng mạng đã cắt tại giao điểm, nối các mảnh rời (khe ≤ 40 m) và thêm lối nối từ mỗi cọc ra lối đi gần nhất; `pgr_connectedComponents` cho đúng 1 mảnh, từ cổng chính đi tới được cả 52 khu. Bán kính = nửa khoảng cách tới khu gần nhất − 1 m (5–25 m) nên không vùng nào chồng nhau. Bản đồ in ghi nhầm số 48 cạnh nhãn "Di tích Quán Nhan Hương"; dữ liệu dùng đúng số 49.
-* **Kiểm duyệt từ ngữ** (`moderation.py`, danh sách `banned_words.json`): trước khi lưu, tên và thuyết minh (cả 3 ngôn ngữ, cả bản máy dịch và bảng thuật ngữ) được kiểm tra phía server; có từ tục tĩu/xúc phạm thì không lưu và báo từ vi phạm (đã che, vd. `v**`). Chống lách luật (viết hoa, lặp chữ `fuuuck`, số thay chữ `sh1t`, chèn dấu `đ.m`, `f*ck`) nhưng không chặn nhầm từ bình thường khi bỏ dấu (`lon`, `buổi`, `đeo`, `du lịch`, `shiitake`...).
-* **Không lưu khi nội dung không đổi**: bấm Lưu mà tên và thuyết minh giống hệt bản đang lưu thì không ghi database, không tạo lại giọng đọc, không dịch lại (thao tác lưu idempotent).
-* **Tự dịch có kiểm tra** (`translator.py`): admin sửa bản tiếng Việt và bấm Lưu → hệ thống tự dịch sang tiếng Anh và tiếng Trung (Google Dịch qua `deep-translator`) rồi tạo giọng đọc cho cả 3 ngôn ngữ.
-  * **Bảng thuật ngữ cố định** (bảng `glossary`, admin sửa được): tên riêng, tên loài, tên khu được thay bằng mã giữ chỗ trước khi đưa cho máy dịch, dịch xong mới thay bằng bản dịch chuẩn (vd. *báo hoa mai → leopards / 花豹*, *Thảo Cầm Viên → 西贡动植物园（Thảo Cầm Viên）*), nên máy dịch không thể tự chế tên.
-  * **Dịch ngược để kiểm tra**: bản Anh/Trung được dịch ngược về tiếng Việt và so với câu gốc → điểm độ khớp (✅ ≥ 75%, ⚠️ 50–75%, ❌ < 50%). Người chỉ biết tiếng Việt vẫn duyệt được bằng cách đọc câu dịch ngược; bản dịch làm mất thuật ngữ bị đánh dấu bắt buộc xem lại.
-* **Phân quyền Admin / Khách**: khách dùng ngay không cần đăng nhập. Admin đăng nhập trong mục *Quản trị* để biên tập tên, thuyết minh và đường dẫn audio của từng phân khu theo từng ngôn ngữ (bảng `exhibit_translations`).
-  * Tài khoản admin lưu trong bảng `admin_users`, **mặc định `admin` / `123456`**. Khi còn dùng mật khẩu mặc định, app hiện cảnh báo nhắc đổi.
-  * Nút **🔑 Đổi mật khẩu**: nhập mật khẩu hiện tại + mật khẩu mới (≥ 6 ký tự, nhập lại 2 lần). Mật khẩu lưu dạng hash PBKDF2-SHA256 có salt, phiên admin hết hạn sau 1 giờ, quyền được kiểm tra lại ở tầng dịch vụ (`require_admin`).
-* **Tài khoản khách tạm & lưu vết lộ trình** (`tracking.py`):
-  * Khách quét **mã QR** ở cổng → web tự tạo tài khoản tạm (UUID) và gắn vào URL `?v=...`, tải lại trang vẫn giữ tài khoản. Admin tạo/tải mã QR trong mục *📱 Mã QR vào web*.
-  * Mỗi lần khách đổi vị trí → lưu 1 điểm `geometry(Point)` vào `visitor_tracks`. Lộ trình đã đi được vẽ lên bản đồ (màu cam) và tính quãng đường bằng `ST_Length(ST_MakeLine(...)::geography)`.
-  * **Ưu tiên phân khu chưa ghé**: khi đứng gần 2 phân khu có khoảng cách chênh nhau ≤ 5 m (`tie_metres`), truy vấn xếp hạng dùng window function `MIN(distance) OVER ()` + `EXISTS` trên `exhibit_visits` để phát thuyết minh phân khu khách **chưa** nghe trước. Phân khu đã ghé hiện dấu ✔ màu xám trên bản đồ. Nếu cả hai khu đều chưa ghé, ưu tiên khu nằm **bên phải hướng khách đang đi**: hướng đi tính bằng `ST_Azimuth` từ điểm lưu vết trước đó tới vị trí hiện tại, khu bên phải có `sin(góc tới khu − hướng đi) > 0` (chưa có hướng đi thì lấy bên phải bản đồ, tức phía đông).
-  * **Thống kê**: admin xem số khách đã ghé từng phân khu theo ngày (mỗi khách tính 1 lần / phân khu / ngày), số tài khoản khách mới và số điểm lưu vết.
-  * **Tự reset**: tài khoản khách chỉ có hiệu lực trong chu kỳ `reset_period = "day"` (mỗi ngày) hoặc `"week"` (mỗi thứ Hai), theo giờ Việt Nam. Hết chu kỳ, mã cũ tự hết hạn và khách được cấp tài khoản mới; số liệu thống kê các ngày trước vẫn được giữ.
-* **Nhiều người dùng đồng thời**: `ThreadedConnectionPool` (mặc định 10 kết nối, dùng luân phiên) + semaphore chống quá tải; kết nối luôn được trả lại kể cả khi truy vấn lỗi. `query_nearby` cache 5 giây, `get_shortest_path` cache 60 giây theo tọa độ, có giới hạn số mục.
-* **Chỉ mục không gian cho geofencing**: `migrations/001_multilingual.sql` tạo index GiST biểu thức `COALESCE(geom_poly::geography, geom::geography)` khớp đúng điều kiện `ST_DWithin` trong `query_nearby`, để truy vấn bán kính dùng được chỉ mục.
-* **Bảo mật cấu hình**: không còn mật khẩu viết cứng trong mã nguồn; mọi thông tin kết nối đọc từ `.streamlit/secrets.toml` (đã đưa vào `.gitignore`) hoặc biến môi trường.
-* **Kiểm thử tự động**: `tests/test_upgrade.py` (pytest) kiểm tra hash mật khẩu, khách không được lưu nội dung, đường dẫn audio không hợp lệ, pool nhiều luồng, tách session và giao diện hai ngôn ngữ.
+`get_shortest_path()` chọn đỉnh mạng gần điểm đầu/cuối rồi gọi `pgr_dijkstra(..., directed=false)`. Tuyến tối ưu theo tổng `cost` giữa hai đỉnh đã chọn trên đồ thị; chưa bảo đảm điểm phụ được chọn có chi phí mạng thấp nhất hoặc tuyến đã được kiểm tra đi lại an toàn tại thực địa.
 
----
+Quãng đường hiển thị là tổng chi phí các cạnh, chưa cộng đầy đủ đoạn nối từ vị trí khách vào mạng và từ mạng đến điểm đích. Thời gian đi bộ là ước lượng theo **70 m/phút**. Thông báo tới nơi xuất hiện khi khu đích đang được thuyết minh hoặc khách cách một điểm đích dưới **15 m**.
 
-## 🛠️ 6. HƯỚNG DẪN CÀI ĐẶT VÀ KHỞI CHẠY CỤC BỘ
+## 4. Nội dung, vùng nghe và thống kê
 
-### Yêu cầu tiên quyết
-* Python 3.10+
-* Cơ sở dữ liệu PostgreSQL đã kích hoạt extension `postgis` và `pgrouting`.
+### Bản dịch và âm thanh
 
-### Các bước cài đặt
-1. **Clone repository**:
-   ```bash
-   git clone https://github.com/khanh-code/thao-cam-vien-lbs.git
-   cd thao-cam-vien-lbs
-   ```
-2. **Cài đặt thư viện phụ thuộc**:
-   ```bash
-   python -m venv .venv
-   .venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-3. **Cấu hình kết nối**: chép `.streamlit/secrets.toml.example` thành `.streamlit/secrets.toml` và điền thông tin thật:
-   ```toml
-   [postgres]
-   dbname = "neondb"
-   user = "neondb_owner"
-   password = "YOUR_PASSWORD"
-   host = "your-host.neon.tech"
-   port = 5432
+Thứ tự nội dung là bản dịch trong cơ sở dữ liệu → bản Anh/Trung đi kèm trong JSON nếu khớp tên tiếng Việt → nội dung tiếng Việt kèm thông báo thiếu bản dịch. Tên tiếng Việt được giữ kèm tên dịch. Khi thiếu bản dịch ngoại ngữ, ứng dụng không dùng nhầm đường dẫn audio tiếng Việt cho ngôn ngữ đó.
 
-   [visitor]
-   reset_period = "day"   # hoặc "week"
-   ```
-4. **Chạy migration** (tạo bảng bản dịch, index, tài khoản admin mặc định, các bảng khách tạm và cột giọng đọc; chạy lại nhiều lần vẫn an toàn). Trên Neon có thể dán file `neon_setup.sql` vào SQL Editor thay cho lệnh này:
-   ```bash
-   python run_migrations.py
-   ```
-5. **Khởi chạy ứng dụng**:
-   ```bash
-   streamlit run app.py
-   ```
-6. **Kiểm thử**:
-   ```bash
-   python -m pytest tests -q
-   ```
+Luồng dịch trong `translator.py` thử lần lượt:
 
-> Sau bước 4, đăng nhập admin bằng `admin` / `123456` rồi bấm **🔑 Đổi mật khẩu**.
->
-> Test đụng database (`tests/test_visitors.py`) chỉ chạy khi đặt `TCV_TEST_DB=1` và trỏ tới database **thử nghiệm**, không chạy trên database thật.
+1. Endpoint JSON `translate.googleapis.com` với `client=gtx`.
+2. `deep_translator.GoogleTranslator`.
+3. `MyMemoryTranslator` khi các nhánh trước không thành công.
+
+Đây không phải tích hợp Google Cloud Translation API có khóa xác thực. Bảng thuật ngữ giúp giữ tên riêng/tên loài bằng mã giữ chỗ. Dịch ngược tạo điểm gợi ý dựa trên so khớp từ, không phải thước đo độ chính xác ngữ nghĩa đã được chuẩn hóa. Điểm thấp hoặc mất thuật ngữ là dấu hiệu cần xem lại, chưa tự động ngăn lưu bản dịch.
+
+Giọng đọc gTTS tạo khi quản trị viên lưu được ghi vào `exhibit_translations.audio_data`. Giọng đọc tạo theo nhu cầu bằng `auto_voice` chỉ nằm trong cache máy chủ, không tự ghi vào database. Ứng dụng ưu tiên audio đã tạo trong database, rồi tệp MP3 hợp lệ, sau đó mới thử tạo giọng đọc theo nội dung đang hiển thị khi đủ điều kiện. Cần mạng cho các dịch vụ dịch/giọng đọc trực tuyến.
+
+Không nên xem thao tác Lưu là hoàn toàn nguyên khối: tiếng Việt được lưu trước, Anh/Trung xử lý riêng và có thể lỗi từng phần. Phân khu mới cũng có thể đã được tạo dù bước tạo audio sau đó thất bại. Tên/nội dung không đổi có thể được bỏ qua khi đã đủ audio và bản dịch; thiếu audio/bản dịch hoặc thay màu/ảnh vẫn có thể phát sinh cập nhật.
+
+### Quản lý phân khu
+
+Giao diện tạo vùng tròn bằng `ST_Buffer(geography, bán_kính)` quanh điểm khách đứng quan sát; bán kính nhập trong khoảng 10–60 m. Trước khi lưu, dịch vụ kiểm tra hình học, mức chồng lấn và khoảng cách của vùng tới lối đi. Đây là kiểm tra dữ liệu, không phải xác nhận điểm đã tiếp cận được ngoài thực địa.
+
+Xóa phân khu là ẩn (`is_active=false`) để giữ quan hệ lịch sử. Ảnh tải lên được thu nhỏ, chuyển JPEG với cạnh dài tối đa 1.280 px và lưu trong database. Kiểm duyệt từ ngữ chạy ở tầng dịch vụ trước khi lưu các nội dung liên quan.
+
+### Mã khách, vị trí và lượt ghé
+
+`tracking.py` quản lý UUID khách theo chu kỳ ngày hoặc tuần, theo múi giờ `Asia/Ho_Chi_Minh`. Hết chu kỳ, mã được làm mới; dữ liệu thống kê cũ vẫn được giữ. Cả vị trí GPS và vị trí mô phỏng đều có thể được lưu sau khi khách bắt đầu thao tác.
+
+Migration **`009_visit_count.sql`** thêm `visit_count` và `last_visited_at`. Khi khu được chọn khác trạng thái `inside_zone`, ứng dụng ghi nhận một lượt; ra khỏi toàn bộ vùng sẽ xóa trạng thái, để lần vào lại có thể tăng lượt. Đứng yên trong cùng khu không tăng theo mỗi lần Streamlit chạy lại.
+
+Thống kê theo khu hiện cộng **`visit_count`**, không còn mang nghĩa “mỗi khách một lần/khu/ngày”. Lượt này cũng không phải số người duy nhất hoặc số lần nghe hết audio; GPS dao động và việc đổi khu được chọn có thể ảnh hưởng bộ đếm. Database chưa có migration 009 dùng cách đếm dòng cũ. “Khách mới” là số mã khách mới được tạo, không phải số người đã được xác thực danh tính.
+
+## 5. Cấu trúc mã nguồn
+
+| Tệp/thư mục | Vai trò |
+| --- | --- |
+| `app.py` | Điểm chạy ứng dụng Streamlit, ghép giao diện khách và các dịch vụ |
+| `admin_ui.py`, `auth.py` | Giao diện quản trị, xác thực và phân quyền |
+| `config.py` | Cấu hình kết nối và đọc settings |
+| `db_services.py` | Pool kết nối, truy vấn phân khu/lối đi/lân cận và Dijkstra |
+| `tracking.py`, `location.py`, `gps_component/` | Mã khách, lưu vết/lượt ghé, diễn giải và nhận GPS |
+| `search.py` | Từ điển nhu cầu, so khớp và chọn điểm chính/phụ |
+| `artmap.py`, `so_do_tcv.json`, `static/` | Sơ đồ, mốc hiệu chỉnh và chuyển đổi TPS |
+| `content.py`, `translator.py`, `moderation.py` | Nội dung, âm thanh, dịch và kiểm duyệt |
+| `zones.py` | Quản lý phân khu, vùng nghe và ảnh |
+| `data_sync.py` | Đồng bộ hai tệp dữ liệu SQL và lưu dấu kiểm tra |
+| `migrations/`, `run_migrations.py` | Migration 001–009 và công cụ chạy migration |
+| `neon_52_phan_khu.sql`, `neon_loi_di.sql` | Bộ phân khu và mạng lối đi hiện hành |
+| `english_content.json`, `chinese_content.json`, `glossary.json` | Nội dung và thuật ngữ đi kèm |
+| `tests/` | 9 tệp `test_*.py` và `conftest.py`, tổng cộng 10 tệp |
+
+Các mô-đun chạy trong cùng ứng dụng Python; đây chưa phải kiến trúc nhiều dịch vụ độc lập. `app.py` là điểm vào cần dùng cho giao diện hiện hành.
+
+## 6. Cài đặt cục bộ
+
+### 6.1. Chuẩn bị
+
+- Python 3.12 là môi trường đã được kiểm thử.
+- PostgreSQL có PostGIS, pgRouting và hỗ trợ ICU nếu dùng cấu hình tiếng Việt bên dưới.
+- Công cụ `psql`/`createdb` trên PATH; để chạy toàn bộ test còn cần `pg_dump`.
+- Trình duyệt có quyền vị trí nếu dùng GPS; mạng khi dùng nền bản đồ/ảnh từ xa, dịch hoặc tạo giọng đọc.
+
+Môi trường xác minh ngày 04/11/2026: Python **3.12.14**, pytest **9.1.1**, PostgreSQL **16.10**, PostGIS **3.6.2**, pgRouting **4.0.1**. Đây là bộ phiên bản đã chạy được, không phải cam kết rằng repository đã khóa toàn bộ phiên bản phụ thuộc.
+
+```powershell
+git clone https://github.com/Khanh-code/thao-cam-vien-lbs.git
+cd thao-cam-vien-lbs
+```
+
+Muốn tái lập đúng snapshot của README, chọn commit trước khi cài phụ thuộc:
+
+```powershell
+git checkout 34602d306f456b1cf5c480520ebb3eb051ff0f88
+```
+
+Sau đó tạo môi trường Python và cài phụ thuộc:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### 6.2. Tạo database và schema gốc cho lần cài mới
+
+**Chỉ áp dụng cho database mới.** Các migration và `neon_setup.sql` hiện giả định ba bảng gốc đã tồn tại; chúng không tự tạo đầy đủ database hoặc cài extension.
+
+Ví dụ PostgreSQL cục bộ chạy ở cổng 5432:
+
+```powershell
+createdb -h 127.0.0.1 -p 5432 -U postgres --template=template0 --encoding=UTF8 --locale-provider=icu --icu-locale=vi tcv
+psql -h 127.0.0.1 -p 5432 -U postgres -d tcv
+```
+
+Trong phiên SQL của database `tcv`, chạy:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS pgrouting;
+
+CREATE TABLE exhibits (
+    id serial PRIMARY KEY,
+    name text NOT NULL,
+    description text,
+    audio_file text,
+    geom geometry(Point, 4326),
+    geom_poly geometry(Polygon, 4326)
+);
+
+CREATE TABLE walkways (
+    id serial PRIMARY KEY,
+    name text,
+    geom geometry(LineString, 4326),
+    cost double precision,
+    reverse_cost double precision,
+    source bigint,
+    target bigint
+);
+
+CREATE TABLE walkways_vertices_pgr (
+    id bigserial PRIMARY KEY,
+    the_geom geometry(Point, 4326)
+);
+
+CREATE INDEX idx_walkways_geom ON walkways USING gist (geom);
+CREATE INDEX idx_walkways_vertices_geom
+    ON walkways_vertices_pgr USING gist (the_geom);
+```
+
+Dùng `\q` để thoát `psql`. Khi dùng database có sẵn hoặc Neon, bỏ bước tạo database mới, kiểm tra schema/quyền extension và cấu hình kết nối tương ứng. ICU `vi` là cấu hình đã xác minh cho phép so khớp chữ hoa/chữ thường tiếng Việt bằng `lower()`; locale C đã gây lỗi phát hiện trùng tên trong một lần kiểm thử.
+
+### 6.3. Cấu hình kết nối
+
+Chép `.streamlit/secrets.toml.example` thành `.streamlit/secrets.toml`, rồi chỉnh:
+
+```toml
+[postgres]
+host = "127.0.0.1"
+port = 5432
+dbname = "tcv"
+user = "postgres"
+password = "YOUR_LOCAL_POSTGRES_PASSWORD"
+sslmode = "prefer"
+pool_size = 10
+
+[visitor]
+reset_period = "day"       # day hoặc week
+narration_radius = 10      # mét tới vùng nghe, không luôn từ tâm cọc
+tie_metres = 5
+
+[app]
+auto_data_sync = true      # dùng cho database mới; đọc mục 7 trước khi cập nhật DB đã biên tập
+public_url = "https://hdvthaocamvien.streamlit.app/"
+```
+
+Không đưa mật khẩu thật vào Git. Với dịch vụ cloud, dùng yêu cầu SSL do nhà cung cấp quy định. Mã mặc định `sslmode=prefer`, không mặc định `require`.
+
+Biến môi trường **ưu tiên hơn** Streamlit Secrets. Mã hiện không tự đọc file `.env`.
+
+| Biến môi trường | Setting tương ứng | Mặc định trong mã |
+| --- | --- | --- |
+| `POSTGRES_HOST` | `postgres.host` | `localhost` |
+| `POSTGRES_PORT` | `postgres.port` | `5432` |
+| `POSTGRES_DBNAME` | `postgres.dbname` | `postgis_36_sample` |
+| `POSTGRES_USER` | `postgres.user` | `postgres` |
+| `POSTGRES_PASSWORD` | `postgres.password` | Chuỗi rỗng |
+| `POSTGRES_SSLMODE` | `postgres.sslmode` | `prefer` |
+| `POSTGRES_POOL_SIZE` | `postgres.pool_size` | `10`, giới hạn 1–100 |
+| `VISITOR_NARRATION_RADIUS` | `visitor.narration_radius` | `10` m |
+| `VISITOR_TIE_METRES` | `visitor.tie_metres` | `5` m |
+| `VISITOR_RESET_PERIOD` | `visitor.reset_period` | `day` |
+| `APP_AUTO_DATA_SYNC` | `app.auto_data_sync` | Bật; tắt bằng `0`, `false`, `no` |
+| `APP_PUBLIC_URL` | `app.public_url` | Địa chỉ ứng dụng trực tuyến ở đầu README |
+| `APP_MAP_IMAGE_URL` | `app.map_image_url` | Ảnh `static/so_do_tcv.jpg` trên GitHub `main` |
+
+`ADMIN_USERNAME` và `ADMIN_PASSWORD_HASH` chỉ là phương án dự phòng khi thiếu bảng `admin_users`, không thay thế tài khoản trong database. Không có cấu hình `ADMIN_PASSWORD` dạng bản rõ.
+
+### 6.4. Migration và khởi chạy
+
+Sau khi tạo schema và cấu hình kết nối:
+
+```powershell
+.\.venv\Scripts\python.exe run_migrations.py
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Với database mới và `auto_data_sync=true`, lần mở đầu ứng dụng nạp `neon_52_phan_khu.sql` rồi `neon_loi_di.sql`, lưu dấu kiểm tra vào `app_meta`. Không cần nạp thêm hai tệp này bằng tay cho quy trình cài mới trên.
+
+Đăng nhập tài khoản mẫu rồi đổi mật khẩu. `START_APP.ps1` là tiện ích chạy nhanh; nó không cài PostgreSQL hoặc dựng schema gốc, chỉ kiểm tra một số import và vẫn có thể mở ứng dụng sau khi migration lỗi. Quy trình cài mới ở trên là hướng dẫn chính.
+
+`neon_setup.sql` đã gộp migration 001–009; `neon_update.sql` chứa 004–009, dù một số chú thích đầu tệp chưa được cập nhật. Hai tệp này vẫn không thay thế bước tạo các bảng gốc.
+
+## 7. Đồng bộ và cập nhật dữ liệu
+
+`data_sync.ensure_map_data()` chạy qua cache tài nguyên của tiến trình Streamlit. Nó so 16 ký tự đầu SHA-256 từng tệp với các khóa riêng `map_data` và `walkways` trong `app_meta`; tệp có dấu kiểm tra không đổi được bỏ qua. Việc sửa tệp trong một tiến trình đang chạy chưa bảo đảm được xử lý ngay; cần khởi động lại hoặc làm mới cache theo cách triển khai.
+
+- Thay riêng `neon_loi_di.sql` nạp lại mạng đường mà không sửa phân khu.
+- Thay `neon_52_phan_khu.sql` có thể ghi đè tên, vị trí, bản dịch/audio và thay đổi các phân khu đã biên tập. Tệp này còn nạp mạng cũ 143/144.
+- Nếu chỉ tệp phân khu thay đổi nhưng dấu kiểm tra tệp mạng vẫn được coi là hiện hành, mạng mới có thể bị bỏ qua sau khi mạng cũ được nạp lại. **Luôn kiểm tra số đỉnh/cạnh sau cập nhật; không chỉ dựa vào thông báo đồng bộ.**
+- Đồng bộ chỉ tự thử migration 009; không thay thế việc chạy toàn bộ `run_migrations.py`.
+
+Với database đã được quản trị viên biên tập, sao lưu và đặt `APP_AUTO_DATA_SYNC=0` trước khi quyết định nạp dữ liệu. Nếu đã chủ động chọn nạp lại dữ liệu theo cơ chế tự động và tệp phân khu thay đổi, có thể xóa riêng dấu kiểm tra mạng trên database đã có `app_meta` để buộc tệp mạng được nạp sau tệp phân khu ở lần khởi động tiếp theo:
+
+```sql
+DELETE FROM app_meta WHERE key = 'walkways';
+```
+
+Chỉ bật lại đồng bộ sau khi đã xác định phạm vi ghi đè. Nếu chọn nạp SQL thủ công, nạp tệp phân khu trước và tệp mạng sau; tiếp tục tắt đồng bộ cho tới khi dấu kiểm tra được quản lý nhất quán, vì nạp bằng `psql` không tự ghi fingerprint.
+
+Kiểm tra database sau khi cài/cập nhật:
+
+```sql
+SELECT COUNT(*) AS active_zones FROM exhibits WHERE is_active;
+SELECT language, COUNT(*) FROM exhibit_translations GROUP BY language ORDER BY language;
+SELECT COUNT(*) AS extra_pins FROM exhibit_pins;
+SELECT COUNT(*) AS vertices FROM walkways_vertices_pgr;
+SELECT COUNT(*) AS edges FROM walkways;
+SELECT postgis_full_version(), pgr_version();
+```
+
+Với bộ dữ liệu mới chưa được biên tập: kỳ vọng 52 khu, 52 dòng cho mỗi ngôn ngữ, 14 điểm phụ, **654 đỉnh / 882 cạnh**. Số 135 cặp hiệu chỉnh được đếm trong JSON, không suy ra từ bảng database.
+
+Ảnh sơ đồ mặc định tải từ nhánh GitHub `main`. Khi cần tái lập một snapshot, dùng `APP_MAP_IMAGE_URL` trỏ đến URL ảnh gắn đúng commit, thay vì phụ thuộc ảnh mới nhất của nhánh.
+
+## 8. Kiểm thử
+
+Lệnh thu thập/chạy các test trong repository:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests -q -ra
+```
+
+Lệnh này không tự chuẩn bị database mẫu hoặc cô lập đầy đủ dịch vụ ngoài. Các bài cần database chỉ được bật khi `TCV_TEST_DB=1`; nếu chưa bật, 27 bài được đánh dấu bỏ qua. Không dùng database vận hành cho bộ test: một số bài nạp lại dữ liệu, tạo/xóa bản sao database và kiểm tra CRUD.
+
+Để chạy phần tích hợp, cần database thử riêng với ba khu mẫu, trong đó hai khu đầu đúng tọa độ mà test giả định: `(10.7880, 106.7047)` và `(10.7880, 106.7053)`. Không dùng trực tiếp database 52 khu làm fixture này. Cần `psql`, `pg_dump` trên PATH và quyền tạo/xóa các database bản sao `tcv_map52_copy`, `tcv_sync_copy`, `tcv_circle_copy`; một số test cố định `localhost` và user `postgres`. Đặt thêm `PGPORT` nếu dùng cổng khác.
+
+`tests/conftest.py` dùng `setdefault` cho `APP_AUTO_DATA_SYNC=0` và `VISITOR_NARRATION_RADIUS=50`. Biến đã tồn tại có thể làm cấu hình test khác đi. Sau khi kiểm thử, bỏ cấu hình 50 m trước khi chạy ứng dụng vận hành.
+
+### Kết quả đã xác minh
+
+Ngày **04/11/2026**, cùng commit `34602d3` đạt **129 passed, 0 failed, 0 skipped**, trong **205,12 giây**, trên bộ phiên bản ở mục 6.1. Mã nguồn và các câu lệnh kiểm tra gốc được giữ nguyên.
+
+Lần chạy sử dụng database mẫu riêng, UTF-8/ICU `vi`, `TCV_TEST_DB=1` và bộ chạy bổ trợ chặn HTTP ra ngoài bằng lỗi kết nối có kiểm soát. Điều này cần thiết vì test dự phòng dịch hiện chưa tự giả lập nhánh `_google_api`; chạy nguyên trạng có thể gọi mạng và cho kết quả phụ thuộc dịch vụ. Vì vậy, không nên hiểu rằng chỉ chạy lệnh pytest trên mọi máy sẽ tự tái lập 129/129.
+
+Nhật ký, báo cáo JUnit, dữ liệu khởi tạo, bộ chặn HTTP, script chạy và phiên bản phụ thuộc được lưu trong gói bằng chứng **`Minh_chung_kiem_thu_PostGIS_34602d3.zip`** phát hành kèm đợt kiểm thử; gói này không nằm sẵn trong repository gốc.
+
+Kết quả trên xác nhận các tình huống logic và tích hợp đã định nghĩa trong môi trường thử. Nó không chứng minh độ chính xác GPS/kích hoạt thuyết minh ở 10 m, chất lượng bản dịch, độ trễ giao diện, khả năng chịu tải hoặc tỉ lệ dẫn đường đúng tại thực địa.
+
+## 9. Tài nguyên và giới hạn kỹ thuật
+
+Pool PostgreSQL mặc định tối đa 10 kết nối, có semaphore và cơ chế trả kết nối. Cache danh mục phân khu/lối đi là 600 giây; hàm `query_nearby` 5 giây/tối đa 2.048 mục; `get_shortest_path` 60 giây/tối đa 1.024 mục. Migration 001 tạo GiST biểu thức khớp phép lọc vùng nghe trên `geography`.
+
+Các cơ chế này phục vụ quản lý tài nguyên; chưa có benchmark kèm theo để khẳng định giảm 90% kết nối, truy vấn dưới 100 ms hoặc GiST luôn có độ phức tạp `O(log N)`. Streamlit vẫn chạy lại logic khi trạng thái thay đổi, dù Folium có lớp động cho vị trí và đường đi.
+
+Các giới hạn cần lưu ý khi mở rộng:
+
+- Liên thông đồ thị không xác nhận mọi đoạn đường đang mở hoặc không cắt vật cản ngoài thực địa.
+- Sơ đồ minh họa, vùng nghe quanh điểm và một điểm đại diện cho nhiều loài có thể không khớp nơi khách đang quan sát.
+- Tìm kiếm phụ thuộc từ điển ý định và các `map_no` trong mã; thêm khu mới có thể cần sửa quy tắc liên quan.
+- GPS, autoplay, dịch và tạo giọng đọc phụ thuộc trình duyệt, quyền truy cập hoặc dịch vụ bên ngoài.
+- Cần thống nhất locale, dữ liệu, migration và phiên bản thư viện giữa môi trường kiểm thử và triển khai.
+
+Dữ liệu có nguồn OpenStreetMap cần giữ ghi công và tuân thủ [ODbL](https://www.openstreetmap.org/copyright).
